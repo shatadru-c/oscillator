@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>S&amp;P Short Range Oscillator Proxy</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            slate: {
+              850: '#141c2f',
+              925: '#0c1220',
+              950: '#070b14'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body { background-color: #070b14; color: #e2e8f0; font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .card { background-color: #0f172a; border: 1px solid #1e293b; border-radius: 0.75rem; }
+    .drop-active { outline: 2px dashed #38bdf8; outline-offset: -8px; background-color: rgba(56, 189, 248, 0.06); }
+    input[type="range"] { accent-color: #38bdf8; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+  </style>
+</head>
+<body class="min-h-screen antialiased transition-colors">
+  <div id="dropOverlay" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm">
+    <div class="rounded-2xl border-2 border-dashed border-sky-400 bg-slate-900 px-10 py-8 text-center">
+      <p class="text-xl font-semibold text-sky-300">Drop sro_proxy_history.csv here</p>
+      <p class="mt-1 text-sm text-slate-400">Replaces current dataset and recalibrates charts instantly</p>
+    </div>
+  </div>
+
+  <div class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+    <!-- Header -->
+    <header class="flex flex-col gap-4 border-b border-slate-800 pb-5 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="flex flex-wrap items-center gap-3">
+          <h1 class="text-2xl font-bold tracking-tight text-white">S&amp;P Short Range Oscillator Proxy</h1>
+          <span id="dataSourceBadge" class="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-300">
+            <span class="h-1.5 w-1.5 rounded-full bg-amber-400"></span>
+            Initializing...
+          </span>
+        </div>
+        <p class="mt-1 text-sm text-slate-400">
+          Auto-loads <code class="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-200">./sro_proxy_history.csv</code> &middot; Blends SPX extension, Equal-Weight (RSP), and 11-Sector breadth
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="reloadCsvBtn" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700">
+          <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+          Reload CSV
+        </button>
+        <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-300 hover:bg-sky-500/20">
+          <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+          Upload CSV
+          <input id="csvFileInput" type="file" accept=".csv,text/csv" class="hidden" />
+        </label>
+        <button id="toggleCalibrationBtn" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800">
+          Model Calibration
+        </button>
+      </div>
+    </header>
+
+    <!-- Collapsible Model Calibration Panel -->
+    <section id="calibrationPanel" class="card mt-5 hidden p-5">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold text-white">Live Model Calibration</h2>
+          <p class="text-xs text-slate-400">Adjust component weights (auto-normalized), volatility scaling, and regime thresholds in real time.</p>
+        </div>
+        <button id="resetCalibrationBtn" class="rounded-md border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800">Reset Defaults</button>
+      </div>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div>
+          <div class="flex justify-between text-xs"><span class="text-slate-300">SPX Price Weight</span><span id="wPriceVal" class="font-mono text-sky-300">40%</span></div>
+          <input id="wPrice" type="range" min="0" max="100" value="40" class="mt-1.5 w-full" />
+        </div>
+        <div>
+          <div class="flex justify-between text-xs"><span class="text-slate-300">RSP Equal-Wt</span><span id="wRspVal" class="font-mono text-sky-300">35%</span></div>
+          <input id="wRsp" type="range" min="0" max="100" value="35" class="mt-1.5 w-full" />
+        </div>
+        <div>
+          <div class="flex justify-between text-xs"><span class="text-slate-300">11-Sector Breadth</span><span id="wBreadthVal" class="font-mono text-sky-300">25%</span></div>
+          <input id="wBreadth" type="range" min="0" max="100" value="25" class="mt-1.5 w-full" />
+        </div>
+        <div>
+          <div class="flex justify-between text-xs"><span class="text-slate-300">Scale Sigma (&sigma;)</span><span id="scaleSigmaVal" class="font-mono text-sky-300">1.65</span></div>
+          <input id="scaleSigma" type="range" min="1.0" max="2.5" step="0.05" value="1.65" class="mt-1.5 w-full" />
+        </div>
+        <div>
+          <div class="flex justify-between text-xs"><span class="text-slate-300">Band Threshold</span><span id="thresholdVal" class="font-mono text-sky-300">&plusmn;4.0%</span></div>
+          <input id="threshold" type="range" min="2.0" max="6.0" step="0.25" value="4.0" class="mt-1.5 w-full" />
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Cards -->
+    <section class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="card p-4">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Latest Oscillator</span>
+          <span id="kpiDate" class="font-mono text-xs text-slate-400">--</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2.5">
+          <span id="kpiOsc" class="font-mono text-3xl font-bold text-white">--</span>
+          <span id="kpiOscDelta" class="font-mono text-xs font-medium text-slate-400">--</span>
+        </div>
+        <div class="mt-2.5">
+          <span id="kpiRegime" class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold">--</span>
+        </div>
+      </div>
+
+      <div class="card p-4">
+        <span class="text-xs font-medium uppercase tracking-wider text-slate-400">S&amp;P 500 Close</span>
+        <div class="mt-2 flex items-baseline gap-2.5">
+          <span id="kpiSpx" class="font-mono text-3xl font-bold text-white">--</span>
+          <span id="kpiSpxDelta" class="font-mono text-xs font-medium text-slate-400">--</span>
+        </div>
+        <p class="mt-2.5 text-xs text-slate-400">Index close on latest reading</p>
+      </div>
+
+      <div class="card p-4">
+        <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Component Z-Scores</span>
+        <div class="mt-2.5 grid grid-cols-3 gap-2 text-center">
+          <div class="rounded-lg bg-slate-950/70 p-2">
+            <div class="text-[11px] text-slate-400">Price</div>
+            <div id="kpiPriceZ" class="mt-0.5 font-mono text-sm font-semibold text-sky-300">--</div>
+          </div>
+          <div class="rounded-lg bg-slate-950/70 p-2">
+            <div class="text-[11px] text-slate-400">RSP</div>
+            <div id="kpiRspZ" class="mt-0.5 font-mono text-sm font-semibold text-indigo-300">--</div>
+          </div>
+          <div class="rounded-lg bg-slate-950/70 p-2">
+            <div class="text-[11px] text-slate-400">Breadth</div>
+            <div id="kpiBreadthZ" class="mt-0.5 font-mono text-sm font-semibold text-emerald-300">--</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card p-4">
+        <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Window Extremes</span>
+        <div class="mt-2.5 grid grid-cols-2 gap-3">
+          <div class="rounded-lg border border-rose-500/20 bg-rose-500/5 p-2 text-center">
+            <div class="text-[11px] text-rose-300">Overbought</div>
+            <div id="kpiObDays" class="mt-0.5 font-mono text-xl font-bold text-rose-400">0</div>
+          </div>
+          <div class="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-2 text-center">
+            <div class="text-[11px] text-emerald-300">Oversold</div>
+            <div id="kpiOsDays" class="mt-0.5 font-mono text-xl font-bold text-emerald-400">0</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Oscillator Chart -->
+    <section class="card mt-5 p-5">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-white">Oscillator &amp; Overbought / Oversold Bands</h2>
+          <p class="text-xs text-slate-400">Shaded red zone = overbought (&ge; threshold) &middot; Shaded green zone = oversold (&le; &minus;threshold)</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+            <input id="toggleSpxOverlay" type="checkbox" checked class="h-3.5 w-3.5 rounded border-slate-600 bg-slate-800 accent-amber-400" />
+            Overlay S&amp;P 500
+          </label>
+          <div id="timeframeBtns" class="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs">
+            <button data-days="30" class="tf-btn rounded-md px-2.5 py-1 text-slate-400 hover:text-white">30D</button>
+            <button data-days="60" class="tf-btn rounded-md px-2.5 py-1 text-slate-400 hover:text-white">60D</button>
+            <button data-days="90" class="tf-btn rounded-md bg-slate-800 font-medium text-white px-2.5 py-1">90D</button>
+            <button data-days="120" class="tf-btn rounded-md px-2.5 py-1 text-slate-400 hover:text-white">120D</button>
+            <button data-days="9999" class="tf-btn rounded-md px-2.5 py-1 text-slate-400 hover:text-white">All</button>
+          </div>
+        </div>
+      </div>
+      <div class="relative h-80 w-full">
+        <canvas id="mainChart"></canvas>
+      </div>
+    </section>
+
+    <!-- Component Breakdown Chart -->
+    <section class="card mt-5 p-5">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-white">Component Breakdown</h2>
+          <p class="text-xs text-slate-400">Inspect how SPX extension, Equal-Weight (RSP), and 11-Sector breadth drive the composite reading</p>
+        </div>
+        <div class="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs">
+          <button id="compModeStacked" class="rounded-md bg-slate-800 px-2.5 py-1 font-medium text-white">Weighted Contributions (%)</button>
+          <button id="compModeRaw" class="rounded-md px-2.5 py-1 text-slate-400 hover:text-white">Raw Z-Scores</button>
+        </div>
+      </div>
+      <div class="relative h-64 w-full">
+        <canvas id="componentChart"></canvas>
+      </div>
+    </section>
+
+    <!-- Signal Log Table -->
+    <section class="card mt-5 p-5">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-white">Signal Log</h2>
+          <p class="text-xs text-slate-400">Most recent trading days first (reflects current calibration)</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="regimeFilter" class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
+            <option value="ALL">All Days</option>
+            <option value="EXTREMES">Extremes Only</option>
+            <option value="OVERBOUGHT">Overbought Only</option>
+            <option value="OVERSOLD">Oversold Only</option>
+          </select>
+          <button id="exportCsvBtn" class="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">Export CSV</button>
+        </div>
+      </div>
+      <div class="max-h-96 overflow-auto rounded-lg border border-slate-800">
+        <table class="min-w-full divide-y divide-slate-800 text-left text-xs">
+          <thead class="sticky top-0 bg-slate-950 text-slate-400">
+            <tr>
+              <th class="px-4 py-2.5 font-medium">Date</th>
+              <th class="px-4 py-2.5 font-medium text-right">SPX</th>
+              <th class="px-4 py-2.5 font-medium text-right">Oscillator</th>
+              <th class="px-4 py-2.5 font-medium text-right">Price Z</th>
+              <th class="px-4 py-2.5 font-medium text-right">RSP Z</th>
+              <th class="px-4 py-2.5 font-medium text-right">Breadth Z</th>
+              <th class="px-4 py-2.5 font-medium">Regime</th>
+            </tr>
+          </thead>
+          <tbody id="signalTableBody" class="divide-y divide-slate-800/70 font-mono"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    // ---------- State ----------
+    let rawRows = [];
+    let activeDays = 90;
+    let compMode = 'stacked';
+    let mainChart = null;
+    let compChart = null;
+
+    const state = {
+      wPrice: 40,
+      wRsp: 35,
+      wBreadth: 25,
+      scaleSigma: 1.65,
+      threshold: 4.0,
+      showSpx: true,
+      regimeFilter: 'ALL'
+    };
+
+    // ---------- Sample Data Generator (120 Trading Days ending 2026-12-21) ----------
+    function generateSampleData() {
+      const rows = [];
+      let d = new Date('2026-12-21T12:00:00Z');
+      const dates = [];
+      while (dates.length < 120) {
+        const day = d.getUTCDay();
+        if (day !== 0 && day !== 6) {
+          dates.push(d.toISOString().slice(0, 10));
+        }
+        d.setUTCDate(d.getUTCDate() - 1);
+      }
+      dates.reverse();
+
+      let spx = 5880;
+      let pZ = 0.2, rZ = 0.1, bZ = 0.0;
+      // Deterministic pseudo-random generator
+      let seed = 4219;
+      const rand = () => {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      };
+      const randn = () => {
+        const u = Math.max(1e-6, rand());
+        const v = rand();
+        return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+      };
+
+      dates.forEach((date, i) => {
+        const wave = Math.sin(i / 7.5) * 0.95 + Math.cos(i / 17) * 0.55;
+        pZ = 0.55 * pZ + 0.45 * (wave + randn() * 0.65);
+        rZ = 0.55 * rZ + 0.45 * (wave * 0.95 + randn() * 0.6);
+        bZ = 0.50 * bZ + 0.50 * (wave * 1.05 + randn() * 0.75);
+
+        const ret = (0.0005 + pZ * 0.0042 + randn() * 0.003);
+        spx = spx * (1 + ret);
+
+        rows.push({
+          Date: date,
+          SPX: Number(spx.toFixed(2)),
+          Price_Z: Number(pZ.toFixed(2)),
+          RSP_Z: Number(rZ.toFixed(2)),
+          Breadth_Z: Number(bZ.toFixed(2)),
+          Oscillator: Number(((0.40 * pZ + 0.35 * rZ + 0.25 * bZ) * (4.0 / 1.65)).toFixed(2))
+        });
+      });
+      return rows;
+    }
+
+    // ---------- CSV Parsing ----------
+    function parseCsv(text) {
+      const lines = text.trim().split(/\r?\n/).filter(Boolean);
+      if (lines.length < 2) throw new Error('CSV has no data rows');
+      const headers = lines[0].split(',').map(h => h.trim());
+      const idx = {
+        Date: headers.findIndex(h => h.toLowerCase() === 'date' || h === ''),
+        SPX: headers.indexOf('SPX'),
+        Price_Z: headers.indexOf('Price_Z'),
+        RSP_Z: headers.indexOf('RSP_Z'),
+        Breadth_Z: headers.indexOf('Breadth_Z'),
+        Oscillator: headers.indexOf('Oscillator')
+      };
+      if (idx.Date === -1) idx.Date = 0;
+      if (idx.SPX === -1 || idx.Price_Z === -1 || idx.RSP_Z === -1 || idx.Breadth_Z === -1) {
+        throw new Error('Missing required columns (Date, SPX, Price_Z, RSP_Z, Breadth_Z)');
+      }
+
+      const parsed = [];
+      for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].split(',').map(c => c.trim());
+        if (cols.length < 5) continue;
+        const row = {
+          Date: cols[idx.Date].slice(0, 10),
+          SPX: parseFloat(cols[idx.SPX]),
+          Price_Z: parseFloat(cols[idx.Price_Z]),
+          RSP_Z: parseFloat(cols[idx.RSP_Z]),
+          Breadth_Z: parseFloat(cols[idx.Breadth_Z]),
+          Oscillator: idx.Oscillator !== -1 ? parseFloat(cols[idx.Oscillator]) : 0
+        };
+        if (!Number.isNaN(row.SPX) && !Number.isNaN(row.Price_Z)) parsed.push(row);
+      }
+      if (!parsed.length) throw new Error('No valid numeric rows parsed');
+      parsed.sort((a, b) => a.Date.localeCompare(b.Date));
+      return parsed;
+    }
+
+    function setSourceBadge(type, label) {
+      const badge = document.getElementById('dataSourceBadge');
+      if (type === 'live') {
+        badge.className = 'inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300';
+        badge.innerHTML = `<span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>${label}`;
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-300';
+        badge.innerHTML = `<span class="h-1.5 w-1.5 rounded-full bg-amber-400"></span>${label}`;
+      }
+    }
+
+    async function tryAutoFetchCsv() {
+      try {
+        const res = await fetch(`./sro_proxy_history.csv?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        rawRows = parseCsv(text);
+        const latestDate = rawRows[rawRows.length - 1].Date;
+        setSourceBadge('live', `Live CSV Loaded (${latestDate})`);
+      } catch (err) {
+        if (!rawRows.length) {
+          rawRows = generateSampleData();
+        }
+        setSourceBadge('sample', 'Sample Data (sro_proxy_history.csv not found)');
+      }
+      renderAll();
+    }
+
+    // ---------- Recalibration ----------
+    function computeCalibratedRows() {
+      const sumW = state.wPrice + state.wRsp + state.wBreadth || 1;
+      const wp = state.wPrice / sumW;
+      const wr = state.wRsp / sumW;
+      const wb = state.wBreadth / sumW;
+      const mult = state.threshold / state.scaleSigma;
+
+      return rawRows.map(r => {
+        const cPrice = wp * r.Price_Z * mult;
+        const cRsp = wr * r.RSP_Z * mult;
+        const cBreadth = wb * r.Breadth_Z * mult;
+        const osc = Number((cPrice + cRsp + cBreadth).toFixed(2));
+        let regime = 'NEUTRAL';
+        if (osc >= state.threshold) regime = 'OVERBOUGHT';
+        else if (osc <= -state.threshold) regime = 'OVERSOLD';
+        return {
+          ...r,
+          cPrice: Number(cPrice.toFixed(2)),
+          cRsp: Number(cRsp.toFixed(2)),
+          cBreadth: Number(cBreadth.toFixed(2)),
+          Oscillator: osc,
+          Regime: regime
+        };
+      });
+    }
+
+    // ---------- Chart Band Plugin ----------
+    const thresholdBandPlugin = {
+      id: 'thresholdBands',
+      beforeDatasetsDraw(chart) {
+        const { ctx, chartArea: { left, right, top, bottom }, scales: { y } } = chart;
+        if (!y) return;
+        const yPos = y.getPixelForValue(state.threshold);
+        const yNeg = y.getPixelForValue(-state.threshold);
+        const yZero = y.getPixelForValue(0);
+
+        ctx.save();
+        // Overbought band
+        if (yPos > top) {
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.10)';
+          ctx.fillRect(left, top, right - left, Math.min(bottom, yPos) - top);
+        }
+        // Oversold band
+        if (yNeg < bottom) {
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.10)';
+          ctx.fillRect(left, Math.max(top, yNeg), right - left, bottom - Math.max(top, yNeg));
+        }
+
+        // Dashed lines
+        const drawLine = (yPx, color, dash) => {
+          if (yPx < top || yPx > bottom) return;
+          ctx.beginPath();
+          ctx.setLineDash(dash);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1;
+          ctx.moveTo(left, yPx);
+          ctx.lineTo(right, yPx);
+          ctx.stroke();
+        };
+        drawLine(yPos, 'rgba(244, 63, 94, 0.7)', [5, 5]);
+        drawLine(yNeg, 'rgba(16, 185, 129, 0.7)', [5, 5]);
+        drawLine(yZero, 'rgba(148, 163, 184, 0.35)', [2, 4]);
+        ctx.restore();
+      }
+    };
+
+    // ---------- Rendering ----------
+    function renderAll() {
+      const all = computeCalibratedRows();
+      const sliced = activeDays >= all.length ? all : all.slice(-activeDays);
+      if (!sliced.length) return;
+
+      const latest = sliced[sliced.length - 1];
+      const prev = sliced.length > 1 ? sliced[sliced.length - 2] : latest;
+
+      // KPIs
+      document.getElementById('kpiDate').textContent = latest.Date;
+      const oscEl = document.getElementById('kpiOsc');
+      oscEl.textContent = `${latest.Oscillator >= 0 ? '+' : ''}${latest.Oscillator.toFixed(2)}%`;
+      oscEl.className = `font-mono text-3xl font-bold ${
+        latest.Regime === 'OVERBOUGHT' ? 'text-rose-400' : latest.Regime === 'OVERSOLD' ? 'text-emerald-400' : 'text-white'
+      }`;
+
+      const oscDiff = latest.Oscillator - prev.Oscillator;
+      const oscDeltaEl = document.getElementById('kpiOscDelta');
+      oscDeltaEl.textContent = `${oscDiff >= 0 ? '+' : ''}${oscDiff.toFixed(2)} pts 1d`;
+      oscDeltaEl.className = `font-mono text-xs font-medium ${oscDiff >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+
+      const regimeEl = document.getElementById('kpiRegime');
+      if (latest.Regime === 'OVERBOUGHT') {
+        regimeEl.className = 'inline-flex rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 text-xs font-semibold text-rose-300';
+        regimeEl.textContent = `OVERBOUGHT (>= +${state.threshold.toFixed(1)}%)`;
+      } else if (latest.Regime === 'OVERSOLD') {
+        regimeEl.className = 'inline-flex rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300';
+        regimeEl.textContent = `OVERSOLD (<= -${state.threshold.toFixed(1)}%)`;
+      } else {
+        regimeEl.className = 'inline-flex rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-xs font-semibold text-slate-300';
+        regimeEl.textContent = 'NEUTRAL';
+      }
+
+      document.getElementById('kpiSpx').textContent = latest.SPX.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const spxPct = prev.SPX ? ((latest.SPX / prev.SPX) - 1) * 100 : 0;
+      const spxDeltaEl = document.getElementById('kpiSpxDelta');
+      spxDeltaEl.textContent = `${spxPct >= 0 ? '+' : ''}${spxPct.toFixed(2)}% 1d`;
+      spxDeltaEl.className = `font-mono text-xs font-medium ${spxPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+
+      document.getElementById('kpiPriceZ').textContent = `${latest.Price_Z >= 0 ? '+' : ''}${latest.Price_Z.toFixed(2)}`;
+      document.getElementById('kpiRspZ').textContent = `${latest.RSP_Z >= 0 ? '+' : ''}${latest.RSP_Z.toFixed(2)}`;
+      document.getElementById('kpiBreadthZ').textContent = `${latest.Breadth_Z >= 0 ? '+' : ''}${latest.Breadth_Z.toFixed(2)}`;
+
+      document.getElementById('kpiObDays').textContent = sliced.filter(r => r.Regime === 'OVERBOUGHT').length;
+      document.getElementById('kpiOsDays').textContent = sliced.filter(r => r.Regime === 'OVERSOLD').length;
+
+      // Calibration labels
+      const sumW = state.wPrice + state.wRsp + state.wBreadth || 1;
+      document.getElementById('wPriceVal').textContent = `${Math.round((state.wPrice / sumW) * 100)}%`;
+      document.getElementById('wRspVal').textContent = `${Math.round((state.wRsp / sumW) * 100)}%`;
+      document.getElementById('wBreadthVal').textContent = `${Math.round((state.wBreadth / sumW) * 100)}%`;
+      document.getElementById('scaleSigmaVal').textContent = state.scaleSigma.toFixed(2);
+      document.getElementById('thresholdVal').textContent = `±${state.threshold.toFixed(2)}%`;
+
+      renderMainChart(sliced);
+      renderComponentChart(sliced);
+      renderTable(sliced);
+    }
+
+    function renderMainChart(data) {
+      const ctx = document.getElementById('mainChart').getContext('2d');
+      const labels = data.map(r => r.Date);
+      const oscVals = data.map(r => r.Oscillator);
+      const spxVals = data.map(r => r.SPX);
+
+      const pointColors = data.map(r =>
+        r.Regime === 'OVERBOUGHT' ? '#fb7185' : r.Regime === 'OVERSOLD' ? '#34d399' : '#38bdf8'
+      );
+
+      const datasets = [
+        {
+          label: 'Oscillator (%)',
+          data: oscVals,
+          yAxisID: 'y',
+          borderColor: '#38bdf8',
+          backgroundColor: 'rgba(56, 189, 248, 0.12)',
+          pointBackgroundColor: pointColors,
+          pointBorderColor: pointColors,
+          pointRadius: data.length > 90 ? 1.5 : 2.5,
+          pointHoverRadius: 5,
+          borderWidth: 2,
+          tension: 0.25
+        }
+      ];
+
+      if (state.showSpx) {
+        datasets.push({
+          label: 'S&P 500',
+          data: spxVals,
+          yAxisID: 'y1',
+          borderColor: 'rgba(251, 191, 36, 0.75)',
+          borderWidth: 1.5,
+          pointRadius: 0,
+          tension: 0.2
+        });
+      }
+
+      const maxAbs = Math.max(state.threshold + 1.5, ...oscVals.map(v => Math.abs(v)) );
+      const yBound = Math.ceil(maxAbs);
+
+      if (mainChart) mainChart.destroy();
+      mainChart = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        plugins: [thresholdBandPlugin],
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 11 } } },
+            tooltip: {
+              backgroundColor: '#0f172a',
+              borderColor: '#334155',
+              borderWidth: 1,
+              titleColor: '#f8fafc',
+              bodyColor: '#cbd5e1'
+            }
+          },
+          scales: {
+            x: { ticks: { color: '#94a3b8', maxTicksLimit: 10 }, grid: { color: 'rgba(51, 65, 85, 0.25)' } },
+            y: {
+              min: -yBound,
+              max: yBound,
+              ticks: { color: '#94a3b8', callback: v => `${v > 0 ? '+' : ''}${v}%` },
+              grid: { color: 'rgba(51, 65, 85, 0.25)' }
+            },
+            y1: {
+              display: state.showSpx,
+              position: 'right',
+              ticks: { color: '#fbbf24' },
+              grid: { drawOnChartArea: false }
+            }
+          }
+        }
+      });
+    }
+
+    function renderComponentChart(data) {
+      const ctx = document.getElementById('componentChart').getContext('2d');
+      const labels = data.map(r => r.Date);
+
+      if (compChart) compChart.destroy();
+
+      if (compMode === 'stacked') {
+        compChart = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels,
+            datasets: [
+              { label: 'SPX Price Contrib', data: data.map(r => r.cPrice), backgroundColor: 'rgba(56, 189, 248, 0.8)' },
+              { label: 'RSP Equal-Wt Contrib', data: data.map(r => r.cRsp), backgroundColor: 'rgba(129, 140, 248, 0.8)' },
+              { label: '11-Sector Breadth Contrib', data: data.map(r => r.cBreadth), backgroundColor: 'rgba(52, 211, 153, 0.8)' }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+              legend: { labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 11 } } }
+            },
+            scales: {
+              x: { stacked: true, ticks: { color: '#94a3b8', maxTicksLimit: 10 }, grid: { display: false } },
+              y: { stacked: true, ticks: { color: '#94a3b8', callback: v => `${v > 0 ? '+' : ''}${v}%` }, grid: { color: 'rgba(51, 65, 85, 0.25)' } }
+            }
+          }
+        });
+      } else {
+        compChart = new Chart(ctx, {
+          type: 'line',
+          data: {
+            labels,
+            datasets: [
+              { label: 'Price Z', data: data.map(r => r.Price_Z), borderColor: '#38bdf8', borderWidth: 1.8, pointRadius: 0, tension: 0.25 },
+              { label: 'RSP Z', data: data.map(r => r.RSP_Z), borderColor: '#818cf8', borderWidth: 1.8, pointRadius: 0, tension: 0.25 },
+              { label: 'Breadth Z', data: data.map(r => r.Breadth_Z), borderColor: '#34d399', borderWidth: 1.8, pointRadius: 0, tension: 0.25 }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+              legend: { labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 11 } } }
+            },
+            scales: {
+              x: { ticks: { color: '#94a3b8', maxTicksLimit: 10 }, grid: { color: 'rgba(51, 65, 85, 0.25)' } },
+              y: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(51, 65, 85, 0.25)' } }
+            }
+          }
+        });
+      }
+    }
+
+    function renderTable(data) {
+      const tbody = document.getElementById('signalTableBody');
+      let filtered = [...data].reverse();
+      if (state.regimeFilter === 'EXTREMES') filtered = filtered.filter(r => r.Regime !== 'NEUTRAL');
+      else if (state.regimeFilter === 'OVERBOUGHT') filtered = filtered.filter(r => r.Regime === 'OVERBOUGHT');
+      else if (state.regimeFilter === 'OVERSOLD') filtered = filtered.filter(r => r.Regime === 'OVERSOLD');
+
+      tbody.innerHTML = filtered.map(r => {
+        const badge = r.Regime === 'OVERBOUGHT'
+          ? '<span class="rounded bg-rose-500/15 px-2 py-0.5 text-rose-300">OVERBOUGHT</span>'
+          : r.Regime === 'OVERSOLD'
+            ? '<span class="rounded bg-emerald-500/15 px-2 py-0.5 text-emerald-300">OVERSOLD</span>'
+            : '<span class="rounded bg-slate-800 px-2 py-0.5 text-slate-400">NEUTRAL</span>';
+        const oscColor = r.Regime === 'OVERBOUGHT' ? 'text-rose-400 font-semibold' : r.Regime === 'OVERSOLD' ? 'text-emerald-400 font-semibold' : 'text-slate-100';
+        return `
+          <tr class="hover:bg-slate-800/40">
+            <td class="px-4 py-2 text-slate-300">${r.Date}</td>
+            <td class="px-4 py-2 text-right text-slate-200">${r.SPX.toFixed(2)}</td>
+            <td class="px-4 py-2 text-right ${oscColor}">${r.Oscillator >= 0 ? '+' : ''}${r.Oscillator.toFixed(2)}%</td>
+            <td class="px-4 py-2 text-right text-sky-300">${r.Price_Z >= 0 ? '+' : ''}${r.Price_Z.toFixed(2)}</td>
+            <td class="px-4 py-2 text-right text-indigo-300">${r.RSP_Z >= 0 ? '+' : ''}${r.RSP_Z.toFixed(2)}</td>
+            <td class="px-4 py-2 text-right text-emerald-300">${r.Breadth_Z >= 0 ? '+' : ''}${r.Breadth_Z.toFixed(2)}</td>
+            <td class="px-4 py-2">${badge}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // ---------- Event Listeners ----------
+    document.getElementById('reloadCsvBtn').addEventListener('click', tryAutoFetchCsv);
+
+    document.getElementById('toggleCalibrationBtn').addEventListener('click', () => {
+      document.getElementById('calibrationPanel').classList.toggle('hidden');
+    });
+
+    document.getElementById('resetCalibrationBtn').addEventListener('click', () => {
+      state.wPrice = 40; state.wRsp = 35; state.wBreadth = 25; state.scaleSigma = 1.65; state.threshold = 4.0;
+      document.getElementById('wPrice').value = 40;
+      document.getElementById('wRsp').value = 35;
+      document.getElementById('wBreadth').value = 25;
+      document.getElementById('scaleSigma').value = 1.65;
+      document.getElementById('threshold').value = 4.0;
+      renderAll();
+    });
+
+    ['wPrice', 'wRsp', 'wBreadth', 'scaleSigma', 'threshold'].forEach(id => {
+      document.getElementById(id).addEventListener('input', e => {
+        state[id] = parseFloat(e.target.value);
+        renderAll();
+      });
+    });
+
+    document.getElementById('toggleSpxOverlay').addEventListener('change', e => {
+      state.showSpx = e.target.checked;
+      renderAll();
+    });
+
+    document.querySelectorAll('.tf-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeDays = parseInt(btn.dataset.days, 10);
+        document.querySelectorAll('.tf-btn').forEach(b => {
+          b.className = 'tf-btn rounded-md px-2.5 py-1 text-slate-400 hover:text-white';
+        });
+        btn.className = 'tf-btn rounded-md bg-slate-800 px-2.5 py-1 font-medium text-white';
+        renderAll();
+      });
+    });
+
+    document.getElementById('compModeStacked').addEventListener('click', () => {
+      compMode = 'stacked';
+      document.getElementById('compModeStacked').className = 'rounded-md bg-slate-800 px-2.5 py-1 font-medium text-white';
+      document.getElementById('compModeRaw').className = 'rounded-md px-2.5 py-1 text-slate-400 hover:text-white';
+      renderAll();
+    });
+
+    document.getElementById('compModeRaw').addEventListener('click', () => {
+      compMode = 'raw';
+      document.getElementById('compModeRaw').className = 'rounded-md bg-slate-800 px-2.5 py-1 font-medium text-white';
+      document.getElementById('compModeStacked').className = 'rounded-md px-2.5 py-1 text-slate-400 hover:text-white';
+      renderAll();
+    });
+
+    document.getElementById('regimeFilter').addEventListener('change', e => {
+      state.regimeFilter = e.target.value;
+      renderAll();
+    });
+
+    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+      const calibrated = computeCalibratedRows();
+      const header = 'Date,SPX,Price_Z,RSP_Z,Breadth_Z,Oscillator,Regime';
+      const body = calibrated.map(r => `${r.Date},${r.SPX},${r.Price_Z},${r.RSP_Z},${r.Breadth_Z},${r.Oscillator},${r.Regime}`).join('\n');
+      const blob = new Blob([header + '\n' + body], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'sro_proxy_calibrated.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    function handleFileUpload(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          rawRows = parseCsv(e.target.result);
+          const latestDate = rawRows[rawRows.length - 1].Date;
+          setSourceBadge('live', `Uploaded: ${file.name} (${latestDate})`);
+          renderAll();
+        } catch (err) {
+          alert(`Could not parse CSV: ${err.message}`);
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    document.getElementById('csvFileInput').addEventListener('change', e => handleFileUpload(e.target.files[0]));
+
+    // Drag and drop
+    const overlay = document.getElementById('dropOverlay');
+    window.addEventListener('dragover', e => {
+      e.preventDefault();
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+    });
+    overlay.addEventListener('dragleave', () => {
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+    });
+    window.addEventListener('drop', e => {
+      e.preventDefault();
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+      if (e.dataTransfer.files.length) handleFileUpload(e.dataTransfer.files[0]);
+    });
+
+    // Boot
+    tryAutoFetchCsv();
+  </script>
+</body>
+</html>
